@@ -61,6 +61,7 @@ export default function RootLayout() {
     Inter_600SemiBold,
     Inter_700Bold,
     ...Ionicons.font,
+    Ionicons: require("@expo/vector-icons/build/vendor/react-native-vector-icons/Fonts/Ionicons.ttf"),
   });
 
   useEffect(() => {
