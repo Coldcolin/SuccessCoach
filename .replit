@@ -18,3 +18,17 @@ expertMode = true
 [postMerge]
 path = "scripts/post-merge.sh"
 timeoutMs = 20000
+
+[[ports]]
+localPort = 8080
+externalPort = 8080
+
+[[ports]]
+localPort = 8081
+externalPort = 80
+
+[userenv]
+
+[userenv.shared]
+JWT_ACCESS_SECRET = "06ea9d7403e3e035c92c242c61523ee359997aaf53eb204ae136b62f9d69ded90188abea03c5828b3550977374cf9a929ced28ccc0bbf8cc3155039e5df4726a"
+JWT_REFRESH_SECRET = "1928d6a77acdb092d94a5987cc9e4dcc4839302f646aaf2e9032fa50284717a7a80f2685534cbf1fa0d3ba63c32808bfe90666b010ff83f0c4a4dd97f0578ac2"

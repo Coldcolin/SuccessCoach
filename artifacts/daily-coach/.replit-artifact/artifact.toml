@@ -1,0 +1,26 @@
+kind = "mobile"
+previewPath = "/"
+title = "Daily Success Coach"
+version = "1.0.0"
+id = "artifacts/daily-coach"
+
+[[integratedSkills]]
+name = "expo"
+version = "1.0.0"
+
+[[services]]
+name = "expo"
+paths = [ "/" ]
+localPort = 20009
+ensurePreviewReachable = "/"
+
+[services.development]
+run = "pnpm --filter @workspace/daily-coach run dev"
+
+[services.production]
+build = [ "pnpm", "--filter", "@workspace/daily-coach", "run", "build" ]
+run = [ "pnpm", "--filter", "@workspace/daily-coach", "run", "serve" ]
+
+[services.env]
+PORT = "20009"
+BASE_PATH = "/"

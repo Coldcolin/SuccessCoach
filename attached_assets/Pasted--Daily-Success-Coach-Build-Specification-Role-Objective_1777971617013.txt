@@ -1,0 +1,339 @@
+# Daily Success Coach — Build Specification
+
+## Role & Objective
+You are a senior full-stack engineer. Build a production-ready, AI-powered daily coaching mobile app called **Daily Success Coach**. Follow every section below exactly. Do not skip steps or assume defaults — ask if anything is ambiguous.
+
+---
+
+## 1. Tech Stack (non-negotiable)
+
+| Layer | Technology |
+|---|---|
+| Mobile | React Native (Expo SDK 51+), TypeScript |
+| Backend | Node.js 20+, Express 5, TypeScript |
+| Database | MongoDB 7 via Mongoose 8 |
+| Auth | JWT (access + refresh tokens) |
+| AI | OpenRouter API (model: `openai/gpt-4o-mini` unless overridden by env) |
+| State | Zustand with persist middleware |
+| Styling | NativeWind v4 (Tailwind for RN) |
+| Notifications | Expo Notifications |
+| Validation | Zod (shared schema types across frontend + backend) |
+
+---
+
+## 2. Repository Structure
+
+```
+/apps
+  /mobile              ← Expo app
+    /src
+      /screens
+      /components
+      /hooks
+      /store           ← Zustand slices
+      /services        ← typed API clients
+      /navigation
+      /types
+    app.config.ts
+    babel.config.js
+
+  /server              ← Express API
+    /src
+      /controllers
+      /routes
+      /models
+      /services        ← AI logic, business rules
+      /middlewares     ← auth, error, validate
+      /utils
+      /types
+    tsconfig.json
+
+/packages
+  /shared              ← shared Zod schemas + TypeScript types
+    /schemas
+    /types
+```
+
+---
+
+## 3. Authentication
+
+### Endpoints
+- `POST /api/auth/register` — email + password, bcrypt hash (12 rounds)
+- `POST /api/auth/login` — returns `{ accessToken, refreshToken }`
+- `POST /api/auth/refresh` — rotate refresh token
+- `POST /api/auth/logout` — invalidate refresh token
+
+### Rules
+- Access token TTL: 15 minutes
+- Refresh token TTL: 7 days, stored in MongoDB with `userId` + `expiresAt`
+- Store tokens in Expo SecureStore (never AsyncStorage)
+- All protected routes require `Authorization: Bearer <token>` middleware
+- Return standardized error shape: `{ success: false, error: { code, message } }`
+
+---
+
+## 4. MongoDB Schemas
+
+### User
+```typescript
+{
+  _id: ObjectId,
+  email: string,           // unique, lowercase
+  passwordHash: string,
+  createdAt: Date,
+  streak: {
+    current: number,       // consecutive days with completed session
+    longest: number,
+    lastActive: Date
+  },
+  settings: {
+    morningReminderTime: string,  // "07:00"
+    eveningReminderTime: string,  // "20:00"
+    notificationsEnabled: boolean
+  }
+}
+```
+
+### DailySession
+```typescript
+{
+  _id: ObjectId,
+  userId: ObjectId,
+  date: string,            // "YYYY-MM-DD", indexed + userId compound unique
+  successDefinition: string,
+  aiRefinedGoals: [
+    {
+      id: string,          // nanoid
+      text: string,
+      priority: 'high' | 'medium' | 'low',
+      completed: boolean,
+      completedAt?: Date
+    }
+  ],
+  customTasks: [
+    { id: string, text: string, completed: boolean }
+  ],
+  status: 'pending' | 'in_progress' | 'evaluated',
+  morningCompletedAt?: Date,
+  eveningReflection?: string,
+  evaluation?: {
+    score: number,         // 0–100
+    feedback: string,
+    encouragement: string,
+    improvements: string[]
+  },
+  conversationHistory: [
+    { role: 'user' | 'assistant', content: string, timestamp: Date }
+  ],
+  createdAt: Date,
+  updatedAt: Date
+}
+```
+
+---
+
+## 5. AI Integration (OpenRouter)
+
+### Service contract
+Create `/server/src/services/ai.service.ts` exporting:
+- `refineMorningGoals(userInput: string, history: Message[]): Promise<MorningAIResponse>`
+- `evaluateEvening(session: DailySession): Promise<EveningAIResponse>`
+
+### Morning system prompt
+```
+You are an expert productivity coach. When a user describes what success means to them today, extract and return a JSON object (no markdown, no preamble):
+
+{
+  "goals": [
+    { "text": "...", "priority": "high|medium|low", "actionableSteps": ["..."] }
+  ],
+  "summary": "One-sentence motivational summary of the day's intent",
+  "estimatedDuration": "e.g. 4–6 hours"
+}
+
+Rules:
+- Maximum 5 goals
+- Each goal must be specific, measurable, and achievable in one day
+- Prioritize ruthlessly — not everything is high priority
+- Tone: warm, direct, no fluff
+```
+
+### Evening system prompt
+```
+You are a performance coach conducting an end-of-day review. Analyze the provided data and return a JSON object (no markdown, no preamble):
+
+{
+  "score": <integer 0–100>,
+  "feedback": "2–3 sentences of honest, specific feedback",
+  "encouragement": "1 sentence of genuine encouragement",
+  "improvements": ["up to 3 specific, actionable items for tomorrow"]
+}
+
+Score rubric:
+- 90–100: All high-priority goals completed
+- 70–89: Most goals done, strong effort
+- 50–69: Partial completion, meaningful progress
+- 30–49: Low completion but reflective
+- 0–29: Minimal engagement
+```
+
+### Error handling
+- Retry once on 429/503 with 2s delay (exponential backoff)
+- If AI returns invalid JSON, throw `AIParseError` — do not surface raw AI output to client
+- Cap conversation history at 10 turns before truncating oldest non-system messages
+
+---
+
+## 6. API Endpoints
+
+### Sessions
+| Method | Path | Auth | Description |
+|---|---|---|---|
+| POST | /api/sessions/morning | ✓ | Create or continue today's morning chat |
+| GET | /api/sessions/today | ✓ | Get today's session |
+| PATCH | /api/sessions/tasks/:taskId | ✓ | Toggle goal/task completion |
+| POST | /api/sessions/tasks | ✓ | Add custom task |
+| POST | /api/sessions/evening | ✓ | Submit evening reflection + trigger AI eval |
+| GET | /api/sessions/history | ✓ | Paginated past sessions |
+
+### Analytics
+| Method | Path | Auth | Description |
+|---|---|---|---|
+| GET | /api/analytics/summary | ✓ | Streak, avg score, completion rate |
+| GET | /api/analytics/weekly | ✓ | Last 7 days breakdown |
+
+---
+
+## 7. Mobile Screens
+
+### Navigation structure
+```
+Stack:
+  AuthStack (when logged out):
+    ← WelcomeScreen
+    ← LoginScreen
+    ← RegisterScreen
+
+  AppTabs (when logged in):
+    ← HomeTab (TodayScreen)
+    ← ChatTab (MorningChatScreen | EveningChatScreen)
+    ← InsightsTab (AnalyticsScreen)
+    ← ProfileTab (ProfileScreen)
+```
+
+### Screen specs
+
+**TodayScreen**
+- Shows today's session status (empty state if no check-in yet)
+- Progress bar: completed goals / total goals (animated, NativeWind)
+- Goal list: checkable items, swipe-to-delete for custom tasks
+- FAB: "Add task"
+- CTA banner if evening eval not done after 6pm
+
+**MorningChatScreen**
+- ChatGPT-style UI: bubbles, scroll-to-bottom, typing indicator
+- Input: text field + send button + microphone icon (voice input, bonus)
+- On first message, POST to `/api/sessions/morning`
+- On AI response containing goals, show "Save Goals" confirmation card
+- Persist conversation in `conversationHistory` field
+
+**EveningChatScreen**
+- Same chat UI as morning
+- Pre-populate with summary of today's completed vs incomplete goals
+- After user reflection, show evaluation card (score ring, feedback, encouragement)
+
+**AnalyticsScreen**
+- Current streak (with flame icon)
+- Average score (last 30 days, ring chart)
+- Weekly bar chart (score per day)
+- Completion rate percentage
+
+---
+
+## 8. Notifications
+
+Use Expo Notifications. On first login, request permissions and register push token.
+
+### Schedules
+- Morning reminder: daily at user's `morningReminderTime`, only if session not started
+- Evening reminder: daily at user's `eveningReminderTime`, only if session not evaluated
+- Cancel scheduled notifications when user completes that phase
+
+### Implementation
+- Store Expo push token on `User` document
+- Notifications are scheduled locally (not server-sent) for MVP
+
+---
+
+## 9. Streaks Logic
+
+Run on every session evaluation:
+1. Get user's `streak.lastActive` date
+2. If `lastActive` === yesterday → increment `streak.current`
+3. If `lastActive` === today → no change (idempotent)
+4. If gap > 1 day → reset `streak.current` to 1
+5. Update `streak.longest` if `current > longest`
+6. Set `lastActive` = today
+
+---
+
+## 10. Security & Quality Requirements
+
+- All env vars via `.env` — provide `.env.example` with every key documented
+- Zod validation on all request bodies (shared schemas used on both client and server)
+- Global Express error handler returning `{ success, error: { code, message } }`
+- Rate limiting: 60 req/min per IP (express-rate-limit), 10 req/min on AI endpoints
+- No secrets in logs — redact Authorization headers
+- TypeScript strict mode enabled on both workspaces
+- ESLint + Prettier configured
+
+---
+
+## 11. Environment Variables
+
+```bash
+# Server
+NODE_ENV=development
+PORT=4000
+MONGODB_URI=mongodb://localhost:27017/daily-success-coach
+JWT_ACCESS_SECRET=<min 64 char random string>
+JWT_REFRESH_SECRET=<min 64 char random string>
+OPENROUTER_API_KEY=
+OPENROUTER_MODEL=openai/gpt-4o-mini
+OPENROUTER_BASE_URL=https://openrouter.ai/api/v1
+
+# Mobile
+EXPO_PUBLIC_API_URL=http://localhost:4000
+```
+
+---
+
+## 12. Deliverables Checklist
+
+Before finishing, verify:
+- [ ] `npm run dev` starts the Express server with hot reload (ts-node-dev)
+- [ ] `npx expo start` runs the mobile app
+- [ ] Register → Login → Morning chat → Goal saved → Task toggle → Evening eval → Score displayed
+- [ ] Streak updates correctly after evaluation
+- [ ] .env.example covers every variable
+- [ ] README includes: prerequisites, install steps, running locally, API overview
+
+---
+
+## 13. Bonus Features (implement only after core is complete)
+
+1. **Voice input** — Expo Speech + expo-av for speech-to-text on chat input
+2. **Dark mode** — NativeWind dark: variant, respect system preference
+3. **Weekly AI summary** — Sunday: POST /api/sessions/weekly-summary, AI reviews the past 7 sessions and returns narrative + top pattern + next week focus
+
+---
+
+## Output Format
+
+Start with the folder structure, then implement files in this order:
+1. `/packages/shared` — Zod schemas + TypeScript types
+2. `/server` — models → middlewares → services → controllers → routes → index.ts
+3. `/apps/mobile` — navigation → store → services → screens → components
+
+Do not generate placeholder files. Every file must be complete and functional.

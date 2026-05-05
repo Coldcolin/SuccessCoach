@@ -3,20 +3,25 @@ info:
   # Do not change the title, if the title changes, the import paths will be broken
   title: Api
   version: 0.1.0
-  description: API specification
+  description: Daily Success Coach API
 servers:
   - url: /api
     description: Base API path
 tags:
   - name: health
     description: Health operations
+  - name: auth
+    description: Authentication operations
+  - name: sessions
+    description: Daily session operations
+  - name: analytics
+    description: Analytics operations
 paths:
   /healthz:
     get:
       operationId: healthCheck
       tags: [health]
       summary: Health check
-      description: Returns server health status
       responses:
         "200":
           description: Healthy
@@ -24,7 +29,316 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/HealthStatus"
+
+  /auth/register:
+    post:
+      operationId: registerUser
+      tags: [auth]
+      summary: Register a new user
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RegisterBody"
+      responses:
+        "201":
+          description: User registered
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuthResponse"
+        "400":
+          description: Validation error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "409":
+          description: Email already in use
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /auth/login:
+    post:
+      operationId: loginUser
+      tags: [auth]
+      summary: Login and get tokens
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/LoginBody"
+      responses:
+        "200":
+          description: Login successful
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuthResponse"
+        "401":
+          description: Invalid credentials
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /auth/refresh:
+    post:
+      operationId: refreshToken
+      tags: [auth]
+      summary: Refresh access token
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RefreshBody"
+      responses:
+        "200":
+          description: New tokens
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuthResponse"
+        "401":
+          description: Invalid or expired refresh token
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /auth/logout:
+    post:
+      operationId: logoutUser
+      tags: [auth]
+      summary: Logout and invalidate refresh token
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RefreshBody"
+      responses:
+        "200":
+          description: Logged out
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SuccessResponse"
+
+  /auth/me:
+    get:
+      operationId: getMe
+      tags: [auth]
+      summary: Get current user profile
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: User profile
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UserProfile"
+        "401":
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /auth/settings:
+    patch:
+      operationId: updateSettings
+      tags: [auth]
+      summary: Update user notification settings
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateSettingsBody"
+      responses:
+        "200":
+          description: Settings updated
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UserProfile"
+
+  /sessions/today:
+    get:
+      operationId: getTodaySession
+      tags: [sessions]
+      summary: Get today's session
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Today's session (null if not started)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DailySessionOrNull"
+
+  /sessions/morning:
+    post:
+      operationId: sendMorningMessage
+      tags: [sessions]
+      summary: Send a message in the morning chat and get AI response
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ChatMessageBody"
+      responses:
+        "200":
+          description: AI response with updated session
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MorningChatResponse"
+
+  /sessions/evening:
+    post:
+      operationId: submitEvening
+      tags: [sessions]
+      summary: Submit evening reflection and get AI evaluation
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ChatMessageBody"
+      responses:
+        "200":
+          description: Evening evaluation result
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EveningChatResponse"
+
+  /sessions/tasks:
+    post:
+      operationId: addCustomTask
+      tags: [sessions]
+      summary: Add a custom task to today's session
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AddTaskBody"
+      responses:
+        "201":
+          description: Task added
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DailySession"
+
+  /sessions/tasks/{taskId}:
+    patch:
+      operationId: toggleTask
+      tags: [sessions]
+      summary: Toggle goal or task completion
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: taskId
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ToggleTaskBody"
+      responses:
+        "200":
+          description: Task toggled
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DailySession"
+
+  /sessions/history:
+    get:
+      operationId: getSessionHistory
+      tags: [sessions]
+      summary: Get paginated past sessions
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: page
+          in: query
+          schema:
+            type: integer
+            default: 1
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            default: 10
+      responses:
+        "200":
+          description: Past sessions
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SessionHistoryResponse"
+
+  /analytics/summary:
+    get:
+      operationId: getAnalyticsSummary
+      tags: [analytics]
+      summary: Get streak, avg score, completion rate
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Analytics summary
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AnalyticsSummary"
+
+  /analytics/weekly:
+    get:
+      operationId: getWeeklyAnalytics
+      tags: [analytics]
+      summary: Last 7 days breakdown
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Weekly analytics
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WeeklyAnalytics"
+
 components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
   schemas:
     HealthStatus:
       type: object
@@ -34,3 +348,382 @@ components:
       required:
         - status
 
+    ErrorResponse:
+      type: object
+      properties:
+        success:
+          type: boolean
+        error:
+          type: object
+          properties:
+            code:
+              type: string
+            message:
+              type: string
+          required:
+            - code
+            - message
+      required:
+        - success
+        - error
+
+    SuccessResponse:
+      type: object
+      properties:
+        success:
+          type: boolean
+      required:
+        - success
+
+    RegisterBody:
+      type: object
+      properties:
+        email:
+          type: string
+          format: email
+        password:
+          type: string
+          minLength: 8
+        name:
+          type: string
+      required:
+        - email
+        - password
+
+    LoginBody:
+      type: object
+      properties:
+        email:
+          type: string
+          format: email
+        password:
+          type: string
+      required:
+        - email
+        - password
+
+    RefreshBody:
+      type: object
+      properties:
+        refreshToken:
+          type: string
+      required:
+        - refreshToken
+
+    AuthResponse:
+      type: object
+      properties:
+        success:
+          type: boolean
+        accessToken:
+          type: string
+        refreshToken:
+          type: string
+        user:
+          $ref: "#/components/schemas/UserProfile"
+      required:
+        - success
+        - accessToken
+        - refreshToken
+        - user
+
+    UserProfile:
+      type: object
+      properties:
+        id:
+          type: string
+        email:
+          type: string
+        name:
+          type: string
+        streakCurrent:
+          type: integer
+        streakLongest:
+          type: integer
+        lastActive:
+          type: string
+          nullable: true
+        morningReminderTime:
+          type: string
+        eveningReminderTime:
+          type: string
+        notificationsEnabled:
+          type: boolean
+        createdAt:
+          type: string
+          format: date-time
+      required:
+        - id
+        - email
+        - streakCurrent
+        - streakLongest
+        - morningReminderTime
+        - eveningReminderTime
+        - notificationsEnabled
+        - createdAt
+
+    UpdateSettingsBody:
+      type: object
+      properties:
+        morningReminderTime:
+          type: string
+        eveningReminderTime:
+          type: string
+        notificationsEnabled:
+          type: boolean
+        name:
+          type: string
+
+    Goal:
+      type: object
+      properties:
+        id:
+          type: string
+        text:
+          type: string
+        priority:
+          type: string
+          enum: [high, medium, low]
+        completed:
+          type: boolean
+        completedAt:
+          type: string
+          nullable: true
+      required:
+        - id
+        - text
+        - priority
+        - completed
+
+    CustomTask:
+      type: object
+      properties:
+        id:
+          type: string
+        text:
+          type: string
+        completed:
+          type: boolean
+      required:
+        - id
+        - text
+        - completed
+
+    ChatMessage:
+      type: object
+      properties:
+        role:
+          type: string
+          enum: [user, assistant]
+        content:
+          type: string
+        timestamp:
+          type: string
+          format: date-time
+      required:
+        - role
+        - content
+        - timestamp
+
+    Evaluation:
+      type: object
+      properties:
+        score:
+          type: integer
+        feedback:
+          type: string
+        encouragement:
+          type: string
+        improvements:
+          type: array
+          items:
+            type: string
+      required:
+        - score
+        - feedback
+        - encouragement
+        - improvements
+
+    DailySession:
+      type: object
+      properties:
+        id:
+          type: string
+        userId:
+          type: string
+        date:
+          type: string
+        successDefinition:
+          type: string
+        aiRefinedGoals:
+          type: array
+          items:
+            $ref: "#/components/schemas/Goal"
+        customTasks:
+          type: array
+          items:
+            $ref: "#/components/schemas/CustomTask"
+        status:
+          type: string
+          enum: [pending, in_progress, evaluated]
+        morningCompletedAt:
+          type: string
+          nullable: true
+        eveningReflection:
+          type: string
+          nullable: true
+        evaluation:
+          $ref: "#/components/schemas/Evaluation"
+          nullable: true
+        conversationHistory:
+          type: array
+          items:
+            $ref: "#/components/schemas/ChatMessage"
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+      required:
+        - id
+        - userId
+        - date
+        - successDefinition
+        - aiRefinedGoals
+        - customTasks
+        - status
+        - conversationHistory
+        - createdAt
+        - updatedAt
+
+    DailySessionOrNull:
+      type: object
+      properties:
+        session:
+          $ref: "#/components/schemas/DailySession"
+          nullable: true
+      required:
+        - session
+
+    ChatMessageBody:
+      type: object
+      properties:
+        message:
+          type: string
+      required:
+        - message
+
+    MorningChatResponse:
+      type: object
+      properties:
+        reply:
+          type: string
+        session:
+          $ref: "#/components/schemas/DailySession"
+        goalsReady:
+          type: boolean
+      required:
+        - reply
+        - session
+        - goalsReady
+
+    EveningChatResponse:
+      type: object
+      properties:
+        reply:
+          type: string
+        session:
+          $ref: "#/components/schemas/DailySession"
+        evaluationReady:
+          type: boolean
+      required:
+        - reply
+        - session
+        - evaluationReady
+
+    AddTaskBody:
+      type: object
+      properties:
+        text:
+          type: string
+      required:
+        - text
+
+    ToggleTaskBody:
+      type: object
+      properties:
+        completed:
+          type: boolean
+        taskType:
+          type: string
+          enum: [goal, custom]
+      required:
+        - completed
+        - taskType
+
+    SessionHistoryResponse:
+      type: object
+      properties:
+        sessions:
+          type: array
+          items:
+            $ref: "#/components/schemas/DailySession"
+        total:
+          type: integer
+        page:
+          type: integer
+        totalPages:
+          type: integer
+      required:
+        - sessions
+        - total
+        - page
+        - totalPages
+
+    AnalyticsSummary:
+      type: object
+      properties:
+        streakCurrent:
+          type: integer
+        streakLongest:
+          type: integer
+        avgScore:
+          type: number
+        completionRate:
+          type: number
+        totalSessions:
+          type: integer
+      required:
+        - streakCurrent
+        - streakLongest
+        - avgScore
+        - completionRate
+        - totalSessions
+
+    DayAnalytics:
+      type: object
+      properties:
+        date:
+          type: string
+        score:
+          type: integer
+          nullable: true
+        completionRate:
+          type: number
+          nullable: true
+        status:
+          type: string
+          nullable: true
+      required:
+        - date
+
+    WeeklyAnalytics:
+      type: object
+      properties:
+        days:
+          type: array
+          items:
+            $ref: "#/components/schemas/DayAnalytics"
+      required:
+        - days

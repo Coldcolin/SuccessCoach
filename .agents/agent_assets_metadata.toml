@@ -1,0 +1,8 @@
+uploads = []
+outputs = []
+
+[[generated]]
+id = "aEUI4ojNZOKxnRHDPVvBt"
+uri = "file://artifacts/daily-coach/assets/images/icon.png"
+type = "image"
+title = "daily coach app icon"
