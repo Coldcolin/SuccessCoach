@@ -5,6 +5,7 @@ import {
 } from "react-native";
 import { KeyboardAvoidingView } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { useFocusEffect } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import * as Haptics from "expo-haptics";
@@ -12,6 +13,8 @@ import Animated, { useSharedValue, useAnimatedStyle, withSpring } from "react-na
 import { useColors } from "@/hooks/useColors";
 import { useAuth } from "@/context/AuthContext";
 import { api, Session } from "@/services/api";
+import { AssistantMessageBody } from "@/components/AssistantMessageBody";
+import { parseAssistantMessage } from "@/lib/parseAssistantMessage";
 
 interface Message {
   role: "user" | "assistant";
@@ -33,6 +36,10 @@ function Bubble({ msg, isUser }: { msg: Message; isUser: boolean }) {
 
   const anim = useAnimatedStyle(() => ({ transform: [{ scale: scale.value }], opacity: opacity.value }));
 
+  const parsed = isUser
+    ? ({ kind: "plain" as const, text: msg.content })
+    : parseAssistantMessage(msg.content);
+
   return (
     <Animated.View style={[styles.bubbleWrap, isUser ? styles.bubbleRight : styles.bubbleLeft, anim]}>
       {!isUser && (
@@ -47,9 +54,7 @@ function Bubble({ msg, isUser }: { msg: Message; isUser: boolean }) {
           : { backgroundColor: colors.aiBubble, borderBottomLeftRadius: 4, borderWidth: 1, borderColor: colors.border },
         { maxWidth: "82%" },
       ]}>
-        <Text style={[styles.bubbleText, { color: isUser ? colors.userBubbleForeground : colors.aiBubbleForeground, fontFamily: "Inter_400Regular" }]}>
-          {msg.content}
-        </Text>
+        <AssistantMessageBody parsed={parsed} isUser={isUser} />
         <Text style={[styles.bubbleTime, { color: isUser ? "rgba(255,255,255,0.6)" : colors.mutedForeground, fontFamily: "Inter_400Regular" }]}>
           {new Date(msg.timestamp).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" })}
         </Text>
@@ -96,6 +101,14 @@ export default function ChatScreen() {
 
   const session = data?.session ?? null;
 
+  useFocusEffect(
+    useCallback(() => {
+      return () => {
+        void qc.invalidateQueries({ queryKey: ["today"] });
+      };
+    }, [qc])
+  );
+
   // Determine chat mode from session state
   useEffect(() => {
     if (!session) { setMode("morning"); return; }
@@ -109,18 +122,22 @@ export default function ChatScreen() {
     }
   }, [session]);
 
-  // Load conversation history
+  // Load conversation history (stored oldest-first on the server;
+  // localMessages is kept newest-first so an inverted FlatList renders
+  // the latest message at the bottom).
   useEffect(() => {
     if (!session) { setLocalMessages([]); return; }
     const history = session.conversationHistory ?? [];
+    let filtered: Message[];
     if (mode === "evening" && session.morningCompletedAt) {
       const cutoff = new Date(session.morningCompletedAt);
-      setLocalMessages(history.filter((m) => new Date(m.timestamp) > cutoff));
+      filtered = history.filter((m) => new Date(m.timestamp) > cutoff);
     } else if (mode === "morning") {
-      setLocalMessages(history.filter((m) => !session.morningCompletedAt || new Date(m.timestamp) <= new Date(session.morningCompletedAt)));
+      filtered = history.filter((m) => !session.morningCompletedAt || new Date(m.timestamp) <= new Date(session.morningCompletedAt));
     } else {
-      setLocalMessages(history);
+      filtered = history;
     }
+    setLocalMessages([...filtered].reverse());
   }, [session, mode]);
 
   const switchMode = (m: ChatMode) => {
@@ -311,7 +328,6 @@ const styles = StyleSheet.create({
   avatar: { width: 28, height: 28, borderRadius: 14, alignItems: "center", justifyContent: "center", flexShrink: 0 },
   bubble: { paddingVertical: 10, paddingHorizontal: 14, borderRadius: 18, gap: 4 },
   typingBubble: { paddingHorizontal: 16, paddingVertical: 12 },
-  bubbleText: { fontSize: 15, lineHeight: 22 },
   bubbleTime: { fontSize: 11 },
   banner: { flexDirection: "row", alignItems: "center", gap: 10, marginHorizontal: 16, marginBottom: 8, padding: 12, borderRadius: 12, borderWidth: 1 },
   bannerText: { flex: 1, fontSize: 14 },

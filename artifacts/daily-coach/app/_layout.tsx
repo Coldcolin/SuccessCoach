@@ -7,7 +7,7 @@ import {
 } from "@expo-google-fonts/inter";
 import { Ionicons } from "@expo/vector-icons";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { Stack, useRouter, useSegments } from "expo-router";
+import { Stack, useRouter, useSegments, router } from "expo-router";
 import * as SplashScreen from "expo-splash-screen";
 import React, { useEffect } from "react";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
@@ -17,12 +17,52 @@ import { setBaseUrl } from "@workspace/api-client-react";
 
 import { ErrorBoundary } from "@/components/ErrorBoundary";
 import { AuthProvider, useAuth } from "@/context/AuthContext";
+import { getBaseUrl } from "@/services/baseUrl";
+import { isUnauthorizedError, setUnauthorizedHandler } from "@/services/api";
 
-setBaseUrl(`https://${process.env.EXPO_PUBLIC_DOMAIN}`);
+try {
+  const baseUrl = getBaseUrl();
+  setBaseUrl(baseUrl);
+  console.log(`[api] base URL: ${baseUrl}`);
+} catch (e: any) {
+  console.warn("[api] failed to resolve base URL:", e?.message ?? e);
+}
 
 SplashScreen.preventAutoHideAsync();
 
-const queryClient = new QueryClient();
+const queryClient = new QueryClient({
+  defaultOptions: {
+    queries: {
+      retry: (failureCount, error) => {
+        if (isUnauthorizedError(error)) return false;
+        return failureCount < 3;
+      },
+    },
+  },
+});
+
+function UnauthorizedHandler() {
+  const { logout } = useAuth();
+
+  useEffect(() => {
+    let handling = false;
+
+    setUnauthorizedHandler(async () => {
+      if (handling) return;
+      handling = true;
+      try {
+        await logout();
+        router.replace("/(auth)/login");
+      } finally {
+        handling = false;
+      }
+    });
+
+    return () => setUnauthorizedHandler(null);
+  }, [logout]);
+
+  return null;
+}
 
 function AuthGate() {
   const { user, isLoading } = useAuth();
@@ -45,6 +85,7 @@ function AuthGate() {
 function RootLayoutNav() {
   return (
     <>
+      <UnauthorizedHandler />
       <AuthGate />
       <Stack screenOptions={{ headerShown: false }}>
         <Stack.Screen name="(auth)" />

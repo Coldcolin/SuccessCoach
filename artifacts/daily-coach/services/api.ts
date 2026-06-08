@@ -1,8 +1,24 @@
-const getBaseUrl = () => `https://${process.env.EXPO_PUBLIC_DOMAIN}`;
+import type { User } from "@/types/user";
+import { getBaseUrl } from "./baseUrl";
 
 export interface ApiError {
   code: string;
   message: string;
+}
+
+type UnauthorizedHandler = () => void | Promise<void>;
+
+let _unauthorizedHandler: UnauthorizedHandler | null = null;
+
+/** Called when an authenticated API request receives 401. */
+export function setUnauthorizedHandler(handler: UnauthorizedHandler | null) {
+  _unauthorizedHandler = handler;
+}
+
+const AUTH_PATHS_WITHOUT_LOGOUT = new Set(["/auth/login", "/auth/register"]);
+
+export function isUnauthorizedError(error: unknown): boolean {
+  return typeof error === "object" && error !== null && (error as { status?: number }).status === 401;
 }
 
 async function request<T>(
@@ -16,12 +32,31 @@ async function request<T>(
   };
   if (token) headers["Authorization"] = `Bearer ${token}`;
 
-  const res = await fetch(`${getBaseUrl()}/api${path}`, { ...rest, headers });
-  const data = await res.json();
+  const url = `${getBaseUrl()}/api${path}`;
+
+  let res: Response;
+  try {
+    res = await fetch(url, { ...rest, headers });
+  } catch (e: any) {
+    console.warn(`[api] fetch failed: ${rest.method ?? "GET"} ${url}`, e?.message ?? e);
+    throw Object.assign(new Error(`Network request failed: ${rest.method ?? "GET"} ${url} (${e?.message ?? "unknown error"})`), { code: "NETWORK_ERROR", url });
+  }
+
+  let data: any = null;
+  try {
+    data = await res.json();
+  } catch {
+    if (!res.ok) {
+      throw Object.assign(new Error(`Request failed with status ${res.status}: ${url}`), { code: "HTTP_ERROR", status: res.status, url });
+    }
+  }
 
   if (!res.ok) {
-    const err = data?.error ?? { code: "UNKNOWN", message: "Request failed" };
-    throw Object.assign(new Error(err.message), { code: err.code });
+    const err = data?.error ?? { code: "UNKNOWN", message: `Request failed with status ${res.status}` };
+    if (res.status === 401 && !AUTH_PATHS_WITHOUT_LOGOUT.has(path)) {
+      await _unauthorizedHandler?.();
+    }
+    throw Object.assign(new Error(err.message), { code: err.code, status: res.status, url });
   }
   return data as T;
 }
@@ -30,7 +65,7 @@ export interface AuthResponse {
   success: boolean;
   accessToken: string;
   refreshToken: string;
-  user: import("../context/AuthContext").User;
+  user: User;
 }
 
 export interface Session {
@@ -59,10 +94,10 @@ export const api = {
   logout: (token: string, refreshToken: string) =>
     request<{ success: boolean }>("/auth/logout", { method: "POST", token, body: JSON.stringify({ refreshToken }) }),
 
-  getMe: (token: string) => request<import("../context/AuthContext").User>("/auth/me", { token }),
+  getMe: (token: string) => request<User>("/auth/me", { token }),
 
   updateSettings: (token: string, updates: Partial<{ morningReminderTime: string; eveningReminderTime: string; notificationsEnabled: boolean; name: string }>) =>
-    request<import("../context/AuthContext").User>("/auth/settings", { method: "PATCH", token, body: JSON.stringify(updates) }),
+    request<User>("/auth/settings", { method: "PATCH", token, body: JSON.stringify(updates) }),
 
   getToday: (token: string) => request<{ session: Session | null }>("/sessions/today", { token }),
 

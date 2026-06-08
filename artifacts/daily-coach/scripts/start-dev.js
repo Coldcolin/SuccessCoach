@@ -1,11 +1,81 @@
 #!/usr/bin/env node
 const http = require("http");
 const net = require("net");
+const os = require("os");
+const fs = require("fs");
+const path = require("path");
 const { spawn } = require("child_process");
 const { execSync } = require("child_process");
 
+const CACHE_KEY_FILE = path.join(__dirname, "..", "node_modules", ".cache", "daily-coach-dev-env-key");
+
+function envFingerprint(env) {
+  return [
+    `EXPO_PUBLIC_API_URL=${env.EXPO_PUBLIC_API_URL ?? ""}`,
+    `EXPO_PUBLIC_DOMAIN=${env.EXPO_PUBLIC_DOMAIN ?? ""}`,
+    `EXPO_PUBLIC_REPL_ID=${env.EXPO_PUBLIC_REPL_ID ?? ""}`,
+  ].join("|");
+}
+
+function shouldClearCache(env) {
+  const current = envFingerprint(env);
+  let previous = "";
+  try {
+    previous = fs.readFileSync(CACHE_KEY_FILE, "utf8");
+  } catch {}
+  if (previous === current) return false;
+  try {
+    fs.mkdirSync(path.dirname(CACHE_KEY_FILE), { recursive: true });
+    fs.writeFileSync(CACHE_KEY_FILE, current);
+  } catch {}
+  return true;
+}
+
 const proxyPort = parseInt(process.env.PORT || "8000");
 const metroPort = proxyPort + 1;
+
+function getLocalLanIp() {
+  const ifaces = os.networkInterfaces();
+  for (const name of Object.keys(ifaces)) {
+    for (const info of ifaces[name] ?? []) {
+      if (info.family === "IPv4" && !info.internal) return info.address;
+    }
+  }
+  return "127.0.0.1";
+}
+
+function getExpoEnv() {
+  const env = { ...process.env, PORT: String(metroPort) };
+
+  if (process.env.REPLIT_EXPO_DEV_DOMAIN) {
+    env.EXPO_PACKAGER_PROXY_URL = `https://${process.env.REPLIT_EXPO_DEV_DOMAIN}`;
+  } else {
+    delete env.EXPO_PACKAGER_PROXY_URL;
+  }
+
+  if (process.env.REPLIT_DEV_DOMAIN) {
+    env.EXPO_PUBLIC_DOMAIN = process.env.REPLIT_DEV_DOMAIN;
+    env.REACT_NATIVE_PACKAGER_HOSTNAME = process.env.REPLIT_DEV_DOMAIN;
+  } else {
+    delete env.EXPO_PUBLIC_DOMAIN;
+    delete env.REACT_NATIVE_PACKAGER_HOSTNAME;
+  }
+
+  if (!env.EXPO_PUBLIC_API_URL) {
+    const apiPort = process.env.API_PORT || "8080";
+    const lanIp = process.env.API_HOST || getLocalLanIp();
+    env.EXPO_PUBLIC_API_URL = `http://${lanIp}:${apiPort}`;
+  }
+  console.log(`[dev] EXPO_PUBLIC_API_URL=${env.EXPO_PUBLIC_API_URL}`);
+
+  if (process.env.REPL_ID) {
+    env.EXPO_PUBLIC_REPL_ID = process.env.REPL_ID;
+  } else {
+    delete env.EXPO_PUBLIC_REPL_ID;
+  }
+
+  return env;
+}
 
 function forwardRequest(req, res, targetPort) {
   const options = {
@@ -53,11 +123,16 @@ server.listen(proxyPort, "0.0.0.0", () => {
   console.log(`[proxy] Listening on port ${proxyPort}, forwarding to Metro on ${metroPort}`);
 });
 
-const env = { ...process.env, PORT: String(metroPort) };
+const expoEnv = getExpoEnv();
+const expoArgs = ["exec", "expo", "start", "--port", String(metroPort)];
+if (shouldClearCache(expoEnv)) {
+  console.log("[dev] EXPO_PUBLIC_* env changed since last run, clearing Metro cache");
+  expoArgs.push("--clear");
+}
 const expo = spawn(
   "pnpm",
-  ["exec", "expo", "start", "--port", String(metroPort)],
-  { env, stdio: "inherit" }
+  expoArgs,
+  { env: expoEnv, stdio: "inherit" }
 );
 
 expo.on("close", (code) => {

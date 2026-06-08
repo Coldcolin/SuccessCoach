@@ -6,11 +6,12 @@
   "scripts": {
     "dev": "export NODE_ENV=development && pnpm run build && pnpm run start",
     "build": "node ./build.mjs",
-    "start": "node --enable-source-maps ./dist/index.mjs",
+    "start": "node --enable-source-maps --env-file-if-exists=../../.env.local --env-file-if-exists=../../.env ./dist/index.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
     "@workspace/api-zod": "workspace:*",
+    "@workspace/assistant-messages": "workspace:*",
     "@workspace/db": "workspace:*",
     "@workspace/integrations-openrouter-ai": "workspace:*",
     "bcryptjs": "^2.4.3",

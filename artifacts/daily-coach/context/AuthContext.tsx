@@ -1,19 +1,10 @@
 import React, { createContext, useContext, useState, useEffect, useCallback } from "react";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { setAuthTokenGetter, setBaseUrl } from "@workspace/api-client-react";
+import { getBaseUrl } from "@/services/baseUrl";
+import type { User } from "@/types/user";
 
-export interface User {
-  id: string;
-  email: string;
-  name?: string | null;
-  streakCurrent: number;
-  streakLongest: number;
-  lastActive?: string | null;
-  morningReminderTime: string;
-  eveningReminderTime: string;
-  notificationsEnabled: boolean;
-  createdAt: string;
-}
+export type { User };
 
 interface AuthState {
   user: User | null;
@@ -71,7 +62,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       if (raw) {
         const data = JSON.parse(raw) as { refreshToken: string };
         if (data.refreshToken) {
-          const baseUrl = `https://${process.env.EXPO_PUBLIC_DOMAIN}`;
+          const baseUrl = getBaseUrl();
           await fetch(`${baseUrl}/api/auth/logout`, {
             method: "POST",
             headers: { "Content-Type": "application/json" },

@@ -1,4 +1,4 @@
-import React, { useState, useCallback } from "react";
+import React, { useState, useCallback, useEffect } from "react";
 import {
   View, Text, StyleSheet, ScrollView, TouchableOpacity,
   RefreshControl, Platform, Animated as RNAnimated,
@@ -92,7 +92,7 @@ export default function TodayScreen() {
   const colors = useColors();
   const insets = useSafeAreaInsets();
   const router = useRouter();
-  const { user, accessToken } = useAuth();
+  const { user, accessToken, isLoading: authLoading } = useAuth();
   const qc = useQueryClient();
   const [refreshing, setRefreshing] = useState(false);
 
@@ -105,6 +105,13 @@ export default function TodayScreen() {
     enabled: !!accessToken,
     refetchInterval: 30000,
   });
+
+  useEffect(() => {
+    if (authLoading) return;
+    if (!user || !accessToken) {
+      router.replace("/(auth)/login");
+    }
+  }, [user, accessToken, authLoading, router]);
 
   const session = data?.session ?? null;
 
@@ -143,6 +150,10 @@ export default function TodayScreen() {
   };
 
   const name = user?.name?.split(" ")[0] ?? user?.email?.split("@")[0] ?? "there";
+
+  if (authLoading || !user || !accessToken) {
+    return null;
+  }
 
   return (
     <View style={[styles.container, { backgroundColor: colors.background }]}>
@@ -257,8 +268,11 @@ export default function TodayScreen() {
               </View>
             )}
 
-            {/* No goals yet */}
-            {goals.length === 0 && session.status === "in_progress" && (
+            {/* No goals yet — prompt to finish morning coaching */}
+            {goals.length === 0
+              && session.status === "in_progress"
+              && !session.morningCompletedAt
+              && tasks.length === 0 && (
               <TouchableOpacity
                 style={[styles.continueChat, { backgroundColor: colors.primary + "10", borderColor: colors.primary + "30" }]}
                 onPress={() => router.push("/(tabs)/chat")}

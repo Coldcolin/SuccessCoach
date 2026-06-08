@@ -1,3 +1,4 @@
+import { parseAssistantMessage, type GoalsReadyPayload, type GoalsReadyGoal } from "@workspace/assistant-messages";
 import { openrouter } from "@workspace/integrations-openrouter-ai";
 
 const MODEL = "openai/gpt-4o-mini";
@@ -32,7 +33,7 @@ interface ConversationMessage {
 
 const MORNING_SYSTEM_PROMPT = `You are an expert productivity coach having a conversation with a user about their day. When a user describes what success means to them today, help them clarify and refine their goals through conversation.
 
-When you have enough information (after 1-3 exchanges), extract and return a JSON object (no markdown, no preamble) with this exact structure:
+When you have enough information (after 1-3 exchanges), return ONLY a JSON object — no prose, markdown fences, or text before/after the JSON — with this exact structure:
 {
   "type": "goals_ready",
   "goals": [
@@ -78,7 +79,8 @@ Rules:
 async function callAI(
   systemPrompt: string,
   history: ConversationMessage[],
-  userMessage: string
+  userMessage: string,
+  options?: { jsonMode?: boolean }
 ): Promise<string> {
   const messages: Array<{ role: "system" | "user" | "assistant"; content: string }> = [
     { role: "system", content: systemPrompt },
@@ -93,6 +95,7 @@ async function callAI(
         model: MODEL,
         max_tokens: 8192,
         messages,
+        ...(options?.jsonMode ? { response_format: { type: "json_object" as const } } : {}),
       });
       return response.choices[0]?.message?.content ?? "";
     } catch (err) {
@@ -112,30 +115,31 @@ function generateId(): string {
   return Date.now().toString() + Math.random().toString(36).substring(2, 9);
 }
 
+export function goalsPayloadToAiGoals(payload: GoalsReadyPayload): AiGoal[] {
+  return payload.goals.slice(0, 5).map((g: GoalsReadyGoal) => ({
+    id: generateId(),
+    text: g.text,
+    priority: g.priority,
+    completed: false,
+  }));
+}
+
 export async function processMorningMessage(
   userMessage: string,
   history: ConversationMessage[]
 ): Promise<{ reply: string; goalsReady: boolean; goals?: AiGoal[] }> {
-  const raw = await callAI(MORNING_SYSTEM_PROMPT, history, userMessage);
+  const raw = await callAI(MORNING_SYSTEM_PROMPT, history, userMessage, { jsonMode: true });
+  const parsed = parseAssistantMessage(raw);
 
-  let parsed: { type: string; reply: string; goals?: Array<{ text: string; priority: "high" | "medium" | "low" }> };
-  try {
-    parsed = JSON.parse(raw);
-  } catch {
-    return { reply: raw, goalsReady: false };
+  if (parsed.kind === "goals_ready") {
+    return { reply: parsed.payload.reply, goalsReady: true, goals: goalsPayloadToAiGoals(parsed.payload) };
   }
 
-  if (parsed.type === "goals_ready" && parsed.goals?.length) {
-    const goals: AiGoal[] = parsed.goals.slice(0, 5).map((g) => ({
-      id: generateId(),
-      text: g.text,
-      priority: g.priority,
-      completed: false,
-    }));
-    return { reply: parsed.reply, goalsReady: true, goals };
+  if (parsed.kind === "conversation") {
+    return { reply: parsed.reply, goalsReady: false };
   }
 
-  return { reply: parsed.reply ?? raw, goalsReady: false };
+  return { reply: parsed.kind === "plain" ? parsed.text : raw, goalsReady: false };
 }
 
 export async function processEveningMessage(
@@ -156,31 +160,22 @@ export async function processEveningMessage(
   ];
 
   const raw = await callAI(EVENING_SYSTEM_PROMPT, contextualHistory, userMessage);
+  const parsed = parseAssistantMessage(raw);
 
-  let parsed: {
-    type: string;
-    reply: string;
-    score?: number;
-    feedback?: string;
-    encouragement?: string;
-    improvements?: string[];
-  };
-  try {
-    parsed = JSON.parse(raw);
-  } catch {
-    return { reply: raw, evaluationReady: false };
-  }
-
-  if (parsed.type === "evaluation_ready" && parsed.score !== undefined) {
+  if (parsed.kind === "evaluation_ready") {
     return {
-      reply: parsed.reply,
+      reply: parsed.payload.reply,
       evaluationReady: true,
-      score: parsed.score,
-      feedback: parsed.feedback,
-      encouragement: parsed.encouragement,
-      improvements: parsed.improvements ?? [],
+      score: parsed.payload.score,
+      feedback: parsed.payload.feedback,
+      encouragement: parsed.payload.encouragement,
+      improvements: parsed.payload.improvements ?? [],
     };
   }
 
-  return { reply: parsed.reply ?? raw, evaluationReady: false };
+  if (parsed.kind === "conversation") {
+    return { reply: parsed.reply, evaluationReady: false };
+  }
+
+  return { reply: parsed.kind === "plain" ? parsed.text : raw, evaluationReady: false };
 }

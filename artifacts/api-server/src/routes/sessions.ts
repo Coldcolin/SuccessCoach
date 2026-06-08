@@ -2,8 +2,9 @@ import { Router } from "express";
 import { eq, and, desc } from "drizzle-orm";
 import { db } from "@workspace/db";
 import { usersTable, dailySessionsTable } from "@workspace/db";
+import { salvageGoalsFromConversation } from "@workspace/assistant-messages";
 import { requireAuth } from "../middlewares/auth.js";
-import { processMorningMessage, processEveningMessage } from "../services/ai.service.js";
+import { processMorningMessage, processEveningMessage, goalsPayloadToAiGoals } from "../services/ai.service.js";
 
 const router = Router();
 
@@ -64,6 +65,31 @@ function formatSession(s: typeof dailySessionsTable.$inferSelect) {
   };
 }
 
+function hasSavedGoals(session: typeof dailySessionsTable.$inferSelect): boolean {
+  return ((session.aiRefinedGoals as Goal[]) ?? []).length > 0;
+}
+
+function salvagedGoalsFromSession(session: typeof dailySessionsTable.$inferSelect): Goal[] | null {
+  const history = (session.conversationHistory as ConvMessage[]) ?? [];
+  const payload = salvageGoalsFromConversation(history);
+  return payload ? goalsPayloadToAiGoals(payload) : null;
+}
+
+async function persistSalvagedGoals(session: typeof dailySessionsTable.$inferSelect) {
+  if (hasSavedGoals(session)) return session;
+
+  const goals = salvagedGoalsFromSession(session);
+  if (!goals) return session;
+
+  const [updated] = await db
+    .update(dailySessionsTable)
+    .set({ aiRefinedGoals: goals, morningCompletedAt: session.morningCompletedAt ?? new Date(), updatedAt: new Date() })
+    .where(eq(dailySessionsTable.id, session.id))
+    .returning();
+
+  return updated;
+}
+
 async function updateStreak(userId: string): Promise<void> {
   const [user] = await db.select().from(usersTable).where(eq(usersTable.id, userId)).limit(1);
   if (!user) return;
@@ -95,7 +121,7 @@ router.get("/today", requireAuth, async (req, res) => {
     .where(and(eq(dailySessionsTable.userId, req.userId!), eq(dailySessionsTable.date, today)))
     .limit(1);
 
-  res.json({ session: session ? formatSession(session) : null });
+  res.json({ session: session ? formatSession(await persistSalvagedGoals(session)) : null });
 });
 
 // POST /api/sessions/morning
@@ -142,11 +168,19 @@ router.post("/morning", requireAuth, async (req, res) => {
     updates["aiRefinedGoals"] = result.goals;
     updates["morningCompletedAt"] = new Date();
     updates["status"] = "in_progress";
+  } else if (!hasSavedGoals(session)) {
+    const salvaged = salvagedGoalsFromSession({ ...session, conversationHistory: newHistory });
+    if (salvaged) {
+      updates["aiRefinedGoals"] = salvaged;
+      updates["morningCompletedAt"] = session.morningCompletedAt ?? new Date();
+      updates["status"] = "in_progress";
+    }
   }
 
   const [updated] = await db.update(dailySessionsTable).set(updates).where(eq(dailySessionsTable.id, session.id)).returning();
+  const goalsReady = result.goalsReady || (!hasSavedGoals(session) && hasSavedGoals(updated));
 
-  res.json({ reply: result.reply, session: formatSession(updated), goalsReady: result.goalsReady });
+  res.json({ reply: result.reply, session: formatSession(updated), goalsReady });
 });
 
 // POST /api/sessions/evening
